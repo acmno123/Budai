@@ -23,11 +23,21 @@ function detectInitialPlatform(): PlatformMode {
   return coarsePointer || mobileUa || window.innerWidth < 768 ? 'mobile' : 'desktop';
 }
 
+function formatWorldClock(hourFloat: number): string {
+  const h = Math.floor(hourFloat) % 24;
+  const m = Math.floor((hourFloat - Math.floor(hourFloat)) * 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
   wastedReason: 'wasted',
   platform: detectInitialPlatform(),
   timeOfDay: 'sunset',
+  worldHour: 18,
+  weather: 'clear',
+  weatherLabel: '晴朗',
+  renderScale: 1,
   cameraMode: 'chase',
   protagonist: 'ahhai',
   protagonistName: '阿海 Ah-Hai',
@@ -268,6 +278,8 @@ export default function App() {
           onFastTravel={(x, z, name) => engineRef.current?.teleportTo(x, z, name)}
           onClearGps={() => engineRef.current?.clearGpsTarget()}
           onClose={() => setShowFullMap(false)}
+          worldClock={formatWorldClock(hud.worldHour)}
+          weatherLabel={hud.weatherLabel}
         />
       )}
 

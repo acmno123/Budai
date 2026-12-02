@@ -2,6 +2,8 @@ export type PlatformMode = 'desktop' | 'tablet' | 'mobile';
 
 export type TimeOfDay = 'sunset' | 'noon' | 'night';
 
+export type WeatherState = 'clear' | 'cloudy' | 'rain' | 'storm';
+
 export type GamePhase = 'title' | 'intro' | 'playing' | 'paused' | 'wasted';
 
 export type CameraMode = 'chase' | 'hood' | 'cinematic';
@@ -77,6 +79,7 @@ export interface MissionState {
     | 'haomeili_express'
     | 'campus_courier'
     | 'beimen_salt_run'
+    | 'puppet_delivery'
     | null;
   title: string;
   objective: string;
@@ -131,6 +134,10 @@ export interface HudSnapshot {
   wastedReason: WastedReason;
   platform: PlatformMode;
   timeOfDay: TimeOfDay;
+  worldHour: number;
+  weather: WeatherState;
+  weatherLabel: string;
+  renderScale: number;
   cameraMode: CameraMode;
   protagonist: ProtagonistId;
   protagonistName: string;

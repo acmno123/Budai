@@ -2,21 +2,30 @@ import React, { useRef, useState } from 'react';
 import {
   Briefcase,
   Camera,
+  Cloud,
+  CloudLightning,
+  CloudRain,
   CarFront,
+  Clock,
   Disc3,
   Flame,
+  Map as MapIcon,
+  Menu,
   Monitor,
+  Navigation,
   Pause,
   Play,
   Radio,
   Star,
   Sun,
+  Sunrise,
   Users,
   Volume2,
   VolumeX,
   Wifi,
+  X,
 } from 'lucide-react';
-import { HudSnapshot, MobileInputState } from '../types/game';
+import { HudSnapshot, MobileInputState, WeatherState } from '../types/game';
 import { RadarMinimap } from './RadarMinimap';
 
 interface MobileHudProps {
@@ -37,6 +46,21 @@ interface MobileHudProps {
   onOpenLivePartner: () => void;
 }
 
+const WEATHER_ICON: Record<WeatherState, React.FC<{ className?: string }>> = {
+  clear: Sun,
+  cloudy: Cloud,
+  rain: CloudRain,
+  storm: CloudLightning,
+};
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+const formatWorldClock = (hourFloat: number): string => {
+  const h = Math.floor(hourFloat) % 24;
+  const m = Math.floor((hourFloat - Math.floor(hourFloat)) * 60);
+  return `${pad2(h)}:${pad2(m)}`;
+};
+
 export const MobileHud: React.FC<MobileHudProps> = ({
   hud,
   onInput,
@@ -56,8 +80,30 @@ export const MobileHud: React.FC<MobileHudProps> = ({
 }) => {
   const stickRef = useRef<HTMLDivElement | null>(null);
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [menuOpen, setMenuOpen] = useState(false);
   const activePointerId = useRef<number | null>(null);
   const isTablet = hud.platform === 'tablet';
+
+  // ---- 情境判斷：只有用得到時才顯示的控制項 ----
+  const showVehicleButton = hud.inVehicle || !!hud.nearVehiclePrompt;
+  const showNitro = hud.inVehicle;
+  const showCamera = hud.activeTool === 'camera';
+  const showWanted = hud.wantedLevel > 0;
+
+  // 導航目標優先序：任務 > 玩家設定的 GPS > 主線（接近時才顯示）
+  const storyDist = Math.hypot(hud.playerX - hud.story.targetX, hud.playerZ - hud.story.targetZ);
+  const navTarget = hud.mission.active
+    ? { label: hud.mission.title, x: hud.mission.targetX, z: hud.mission.targetZ, tone: 'text-amber-300' }
+    : hud.gpsTarget
+      ? { label: hud.gpsTarget.name, x: hud.gpsTarget.x, z: hud.gpsTarget.z, tone: 'text-sky-300' }
+      : !hud.story.completed && storyDist < 160
+        ? { label: `主線 ${hud.story.chapter}`, x: hud.story.targetX, z: hud.story.targetZ, tone: 'text-rose-300' }
+        : null;
+  const navDistance = navTarget
+    ? Math.round(Math.hypot(hud.playerX - navTarget.x, hud.playerZ - navTarget.z))
+    : 0;
+
+  const WeatherIcon = WEATHER_ICON[hud.weather] ?? Sun;
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = stickRef.current;
@@ -87,173 +133,189 @@ export const MobileHud: React.FC<MobileHudProps> = ({
     onInput({ steerX: 0, moveY: 0 });
   };
 
+  const runAndClose = (fn: () => void) => () => {
+    setMenuOpen(false);
+    fn();
+  };
+
+  const menuItems: Array<{
+    key: string;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    tone: string;
+    onClick: () => void;
+  }> = [
+    { key: 'tools', label: '工具輪', icon: Briefcase, tone: 'text-rose-300', onClick: runAndClose(onOpenActionWheel) },
+    { key: 'radio', label: '電台', icon: Disc3, tone: 'text-amber-300', onClick: runAndClose(onCycleRadio) },
+    { key: 'live', label: '小嵐無線電', icon: Radio, tone: 'text-sky-300', onClick: runAndClose(onOpenLivePartner) },
+    {
+      key: 'mp',
+      label: hud.mpConnected ? `連線 (${hud.mpPlayers.length + 1})` : '多人連線',
+      icon: Wifi,
+      tone: hud.mpConnected ? 'text-emerald-300' : 'text-amber-300',
+      onClick: runAndClose(onOpenMultiplayer),
+    },
+    {
+      key: 'switch',
+      label: hud.protagonist === 'ahhai' ? '切換小嵐' : '切換阿海',
+      icon: Users,
+      tone: 'text-rose-200',
+      onClick: runAndClose(onSwitchProtagonist),
+    },
+    { key: 'time', label: '切換時段', icon: Sunrise, tone: 'text-amber-400', onClick: runAndClose(onCycleTime) },
+    {
+      key: 'mute',
+      label: hud.isMuted ? '取消靜音' : '靜音',
+      icon: hud.isMuted ? VolumeX : Volume2,
+      tone: 'text-slate-200',
+      onClick: runAndClose(onToggleMute),
+    },
+    { key: 'map', label: '大地圖', icon: MapIcon, tone: 'text-emerald-300', onClick: runAndClose(onOpenMap) },
+    { key: 'desktop', label: '電腦版', icon: Monitor, tone: 'text-sky-400', onClick: runAndClose(onSwitchToDesktop) },
+  ];
+
+  const minimapSize = isTablet ? 112 : 88;
+  const stickSize = isTablet ? 'w-28 h-28' : 'w-24 h-24';
+  const throttleSize = isTablet ? 'w-20 h-24' : 'w-16 h-20';
+  const brakeSize = isTablet ? 'w-16 h-20' : 'w-14 h-16';
+
   return (
-    <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
-      {/* TOP BAR: Compact Radar (Top-Left) + Wanted/Cash/Buttons (Top-Right) */}
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-start gap-2.5 max-w-[52%]">
-          <RadarMinimap
-            playerX={hud.playerX}
-            playerZ={hud.playerZ}
-            playerYaw={hud.playerYaw}
-            camYaw={hud.camYaw}
-            blips={hud.blips}
-            size={isTablet ? 124 : 96}
-            health={hud.health}
-            armor={hud.armor}
-            onOpenMap={onOpenMap}
-          />
-          <div className="bg-[#0b111c]/90 border border-white/12 px-2.5 py-1.5 rounded-lg">
-            <div className={`text-[10px] font-bold ${isTablet ? 'text-sky-400' : 'text-emerald-400'}`}>
-              {isTablet ? '平板均衡高畫質' : '手機流暢觸控'} · {hud.protagonist === 'ahhai' ? '阿海' : '小嵐'} · {hud.fps}FPS
-            </div>
-            <div className="text-xs font-bold text-white leading-tight mt-0.5">{hud.district}</div>
-            <div className="text-[10px] text-rose-300 mt-0.5 line-clamp-2">
-              主線 {hud.story.chapter}/{hud.story.totalChapters}：{hud.story.chapterTitle}
-            </div>
-            <div className="text-[10px] text-amber-200 font-mono-num mt-0.5">
-              海鹽 {hud.saltBags} 包
-              {hud.saltDryingActive ? ` · 日曬結晶 ${hud.saltDryingSecondsLeft}s` : ' (5包賣$200)'}
-            </div>
-            {hud.mission.active && (
-              <div className="text-[11px] text-amber-300 font-mono-num mt-0.5">
-                {hud.mission.title} · {Math.max(0, Math.ceil(hud.mission.timeLeft))}s
-              </div>
-            )}
-          </div>
+    <div className="fixed inset-0 z-10 pointer-events-none select-none">
+      {/* ---------- 左上：小地圖 + 一行狀態 + 情境導航 ---------- */}
+      <div className="absolute top-2 left-2 sm:top-3 sm:left-3 flex flex-col items-start gap-1.5">
+        <RadarMinimap
+          playerX={hud.playerX}
+          playerZ={hud.playerZ}
+          playerYaw={hud.playerYaw}
+          camYaw={hud.camYaw}
+          blips={hud.blips}
+          size={minimapSize}
+          health={hud.health}
+          armor={hud.armor}
+          onOpenMap={onOpenMap}
+        />
+
+        <div className="flex items-center gap-1.5 bg-[#0b111c]/85 border border-white/10 rounded-md px-2 py-0.5 text-[10px] font-mono-num text-slate-100">
+          <Clock className="w-3 h-3 text-amber-300" />
+          <span>{formatWorldClock(hud.worldHour)}</span>
+          <span className="w-px h-3 bg-white/15" />
+          <WeatherIcon className="w-3 h-3 text-sky-300" />
+          <span className="whitespace-nowrap">{hud.weatherLabel}</span>
         </div>
 
-        {/* Top-Right: Compact Wanted + Speed/Cash + Quick Touch Controls */}
-        <div className="flex flex-col items-end gap-1.5">
-          <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap justify-end">
-            <button
-              onClick={onOpenMultiplayer}
-              aria-label="多人連線"
-              className={`h-9 px-2.5 rounded-lg bg-[#0b111c]/90 border text-[11px] font-bold flex items-center gap-1 active:scale-95 whitespace-nowrap ${
-                hud.mpConnected
-                  ? 'border-emerald-400/45 text-emerald-200'
-                  : 'border-amber-400/40 text-amber-200'
-              }`}
-            >
-              <Wifi className={`w-3.5 h-3.5 ${hud.mpConnected ? 'text-emerald-400' : 'text-amber-400'}`} />
-              <span>連線({hud.mpPlayers.length + 1})</span>
-            </button>
-            <button
-              onClick={onOpenActionWheel}
-              aria-label="工具輪"
-              className="h-9 px-2.5 rounded-lg bg-[#0b111c]/90 border border-rose-400/45 text-rose-200 text-[11px] font-bold flex items-center gap-1 active:scale-95 whitespace-nowrap"
-            >
-              <Briefcase className="w-3.5 h-3.5 text-rose-400" />
-              <span>工具</span>
-            </button>
-            <button
-              onClick={onCycleRadio}
-              aria-label="電台"
-              className="h-9 px-2.5 rounded-lg bg-[#0b111c]/90 border border-amber-400/40 text-amber-200 text-[11px] font-bold flex items-center gap-1 active:scale-95 whitespace-nowrap"
-            >
-              <Disc3 className="w-3.5 h-3.5 text-amber-400" />
-              <span>電台</span>
-            </button>
-            <button
-              onClick={onOpenLivePartner}
-              aria-label="小嵐無線電"
-              className="h-9 px-2.5 rounded-lg bg-[#0b111c]/90 border border-sky-400/45 text-sky-200 text-[11px] font-bold flex items-center gap-1 active:scale-95 whitespace-nowrap"
-            >
-              <Radio className="w-3.5 h-3.5 text-sky-400" />
-              <span>無線電</span>
-            </button>
-            <button
-              onClick={onSwitchProtagonist}
-              aria-label="切換主角"
-              className="h-9 px-2.5 rounded-lg bg-[#0b111c]/90 border border-rose-400/40 text-rose-200 text-[11px] font-bold flex items-center gap-1 active:scale-95 whitespace-nowrap"
-            >
-              <Users className="w-3.5 h-3.5 text-rose-400" />
-              <span>{hud.protagonist === 'ahhai' ? '切小嵐' : '切阿海'}</span>
-            </button>
-            <button
-              onClick={onCycleTime}
-              aria-label="切換時段"
-              className="h-9 w-9 rounded-lg bg-[#0b111c]/90 border border-white/15 text-amber-400 flex items-center justify-center active:scale-95"
-            >
-              <Sun className="w-4 h-4" />
-            </button>
-            <button
-              onClick={onToggleMute}
-              aria-label="靜音"
-              className="h-9 w-9 rounded-lg bg-[#0b111c]/90 border border-white/15 text-slate-200 flex items-center justify-center active:scale-95"
-            >
-              {hud.isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4" />}
-            </button>
-            <button
-              onClick={onSwitchToDesktop}
-              className="h-9 w-9 rounded-lg bg-[#0b111c]/90 border border-white/15 text-sky-400 flex items-center justify-center active:scale-95"
-              title="切電腦版"
-            >
-              <Monitor className="w-4 h-4" />
-            </button>
-            <button
-              onClick={onPause}
-              aria-label="暫停"
-              className="h-9 w-9 rounded-lg bg-[#0b111c]/90 border border-white/15 text-white flex items-center justify-center active:scale-95"
-            >
-              <Pause className="w-4 h-4" />
-            </button>
+        {navTarget && (
+          <div
+            className={`flex items-center gap-1.5 bg-[#0b111c]/85 border border-white/10 rounded-md px-2 py-0.5 text-[10px] max-w-[60vw] ${navTarget.tone}`}
+          >
+            <Navigation className="w-3 h-3 shrink-0" />
+            <span className="truncate">{navTarget.label}</span>
+            <span className="font-mono-num text-white shrink-0">{navDistance}m</span>
           </div>
+        )}
 
-          <div className="flex items-center gap-2 bg-[#0b111c]/88 border border-white/12 px-3 py-1 rounded-lg">
-            <div className="flex items-center gap-0.5">
-              {[1, 2, 3, 4, 5].map((s) => (
-                <Star
-                  key={s}
-                  className={`w-3.5 h-3.5 ${
-                    s <= hud.wantedLevel ? 'fill-amber-400 text-amber-400' : 'text-slate-600'
-                  }`}
-                />
-              ))}
-            </div>
-            <span className="text-sm font-bold text-emerald-400 font-mono-num">
-              ${hud.cash.toLocaleString()}
-            </span>
-            {hud.inVehicle && (
-              <span className="text-sm font-bold text-white font-mono-num border-l border-white/15 pl-2">
-                {hud.speedKmh} km/h
-              </span>
-            )}
+        {hud.mission.active && (
+          <div className="bg-[#0b111c]/85 border border-amber-400/30 rounded-md px-2 py-0.5 text-[10px] text-amber-300 font-mono-num max-w-[60vw] truncate">
+            {hud.mission.title} · {Math.max(0, Math.ceil(hud.mission.timeLeft))}s
           </div>
-        </div>
+        )}
       </div>
 
-      {/* CENTER-TOP TOAST / RADIO DIALOGUE / MISSION BUTTON */}
-      <div className="flex flex-col items-center gap-2 my-auto pointer-events-none">
+      {/* ---------- 右上：現金／通緝（有才顯示）+ 選單 + 暫停 ---------- */}
+      <div className="absolute top-2 right-2 sm:top-3 sm:right-3 flex items-center gap-1.5 pointer-events-auto">
+        {showWanted && (
+          <div className="flex items-center gap-0.5 bg-[#0b111c]/85 border border-amber-400/30 rounded-md px-1.5 h-8">
+            {[1, 2, 3, 4, 5].map((s) => (
+              <Star
+                key={s}
+                className={`w-3 h-3 ${s <= hud.wantedLevel ? 'fill-amber-400 text-amber-400' : 'text-slate-600'}`}
+              />
+            ))}
+          </div>
+        )}
+        <div className="h-8 flex items-center gap-1.5 bg-[#0b111c]/85 border border-white/10 rounded-md px-2">
+          <span className="text-xs font-bold text-emerald-400 font-mono-num">${hud.cash.toLocaleString()}</span>
+          {hud.inVehicle && (
+            <span className="text-xs font-bold text-white font-mono-num border-l border-white/15 pl-1.5">
+              {hud.speedKmh}
+              <span className="text-[9px] text-slate-400 ml-0.5">km/h</span>
+            </span>
+          )}
+        </div>
+        <button
+          onClick={() => setMenuOpen((v) => !v)}
+          aria-label={menuOpen ? '關閉選單' : '開啟選單'}
+          aria-expanded={menuOpen}
+          className="h-8 w-8 rounded-md bg-[#0b111c]/90 border border-white/15 text-white flex items-center justify-center active:scale-95"
+        >
+          {menuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+        </button>
+        <button
+          onClick={onPause}
+          aria-label="暫停"
+          className="h-8 w-8 rounded-md bg-[#0b111c]/90 border border-white/15 text-white flex items-center justify-center active:scale-95"
+        >
+          <Pause className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
+      {/* ---------- 選單面板（點背景關閉） ---------- */}
+      {menuOpen && (
+        <>
+          <div className="fixed inset-0 z-20 bg-black/35 pointer-events-auto" onClick={() => setMenuOpen(false)} />
+          <div className="absolute top-12 right-2 sm:right-3 z-30 w-[min(92vw,300px)] pointer-events-auto bg-[#0b111c]/96 border border-white/12 rounded-xl p-2.5 shadow-2xl">
+            <div className="grid grid-cols-3 gap-1.5">
+              {menuItems.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.key}
+                    onClick={item.onClick}
+                    className="h-14 rounded-lg bg-white/5 border border-white/10 flex flex-col items-center justify-center gap-1 active:scale-95"
+                  >
+                    <Icon className={`w-4 h-4 ${item.tone}`} />
+                    <span className="text-[10px] text-slate-100 leading-none">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[10px] text-slate-400 font-mono-num px-1">
+              <span>{hud.fps} FPS</span>
+              <span>畫質 {Math.round(hud.renderScale * 100)}%</span>
+              <span>{hud.protagonist === 'ahhai' ? '阿海' : '小嵐'}</span>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* ---------- 中央：提示、對話、互動按鈕（有才顯示） ---------- */}
+      <div className="absolute inset-x-0 top-1/3 flex flex-col items-center gap-2 pointer-events-none px-6">
         {hud.toastMessage && (
-          <div className="bg-[#0b111c]/92 border border-amber-400/50 text-white text-xs font-medium px-3.5 py-1.5 rounded-lg max-w-xs text-center">
+          <div className="bg-[#0b111c]/92 border border-amber-400/40 text-white text-xs font-medium px-3 py-1.5 rounded-lg max-w-xs text-center">
             {hud.toastMessage}
           </div>
         )}
         {hud.story.activeDialogue && (
-          <div className="bg-[#090e18]/94 border border-white/18 text-white px-4 py-2 rounded-xl max-w-md text-center shadow-xl">
-            <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold">
+          <div className="bg-[#090e18]/94 border border-white/15 text-white px-3 py-1.5 rounded-xl max-w-sm text-center shadow-xl">
+            <div className="flex items-center justify-center gap-1 text-[10px] font-bold">
               <Radio className="w-3 h-3" style={{ color: hud.story.activeDialogue.accentColor }} />
-              <span style={{ color: hud.story.activeDialogue.accentColor }}>
-                {hud.story.activeDialogue.speaker}
-              </span>
+              <span style={{ color: hud.story.activeDialogue.accentColor }}>{hud.story.activeDialogue.speaker}</span>
             </div>
-            <div className="text-xs text-slate-100 mt-0.5">「{hud.story.activeDialogue.line}」</div>
+            <div className="text-[11px] text-slate-100 mt-0.5">「{hud.story.activeDialogue.line}」</div>
           </div>
         )}
         {hud.nearActionPrompt && (
           <button
             onClick={onAction}
-            className="pointer-events-auto h-11 px-5 rounded-xl bg-amber-500 text-slate-950 font-bold text-sm shadow-lg active:scale-95 flex items-center gap-2"
+            className="pointer-events-auto h-10 px-4 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs shadow-lg active:scale-95 flex items-center gap-1.5"
           >
-            <Play className="w-4 h-4 fill-current" />
+            <Play className="w-3.5 h-3.5 fill-current" />
             <span>{hud.nearActionPrompt}</span>
           </button>
         )}
       </div>
 
-      {/* BOTTOM SPLIT TOUCH COCKPIT */}
-      <div className="flex items-end justify-between gap-4 pb-1">
+      {/* ---------- 底部：搖桿（左）+ 操作鍵（右，按情境出現） ---------- */}
+      <div className="absolute inset-x-0 bottom-0 p-3 sm:p-4 flex items-end justify-between gap-3">
         <div
           ref={stickRef}
           onPointerDown={(e) => {
@@ -272,56 +334,49 @@ export const MobileHud: React.FC<MobileHudProps> = ({
             }
           }}
           onPointerCancel={resetStick}
-          className={`pointer-events-auto relative rounded-full bg-[#0b111c]/75 border-2 border-white/25 flex items-center justify-center touch-none ${
-            isTablet ? 'w-36 h-36' : 'w-32 h-32'
-          }`}
+          className={`pointer-events-auto relative rounded-full bg-[#0b111c]/70 border-2 border-white/20 flex items-center justify-center touch-none ${stickSize}`}
         >
-          <div className="absolute inset-4 rounded-full border border-white/10" />
+          <div className="absolute inset-3 rounded-full border border-white/10" />
           <div
-            className="w-14 h-14 rounded-full bg-amber-400/90 border-2 border-white shadow-lg flex items-center justify-center text-[11px] font-bold text-slate-950"
-            style={{
-              transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)`,
-            }}
+            className="w-11 h-11 rounded-full bg-amber-400/90 border-2 border-white shadow-lg flex items-center justify-center text-[10px] font-bold text-slate-950"
+            style={{ transform: `translate(${knobOffset.x}px, ${knobOffset.y}px)` }}
           >
             轉向
           </div>
         </div>
 
-        <div className="pointer-events-auto flex items-end gap-2.5">
-          <div className="flex flex-col gap-2">
-            {hud.activeTool === 'camera' && (
+        <div className="pointer-events-auto flex items-end gap-2">
+          <div className="flex flex-col items-end gap-1.5">
+            {showCamera && (
               <button
                 onClick={onUseCamera}
-                className="h-10 px-3 rounded-xl bg-sky-400 border border-white/40 text-slate-950 text-xs font-black flex items-center justify-center gap-1 active:scale-95"
+                className="h-9 px-3 rounded-lg bg-sky-400 text-slate-950 text-[11px] font-black flex items-center gap-1 active:scale-95"
               >
-                <Camera className="w-4 h-4" />
-                <span>拍照+$350</span>
+                <Camera className="w-3.5 h-3.5" />
+                <span>拍照 +$350</span>
               </button>
             )}
-            <button
-              onClick={onToggleVehicle}
-              className="h-12 px-4 rounded-xl bg-[#0b111c]/90 border border-sky-400/60 text-sky-200 text-xs font-bold flex items-center justify-center gap-1.5 active:scale-95"
-            >
-              <CarFront className="w-4 h-4" />
-              <span>
-                {hud.inVehicle
-                  ? '下車'
-                  : hud.nearVehiclePrompt?.includes('已上鎖')
-                    ? '偷車'
-                    : '上車'}
-              </span>
-            </button>
-
-            <button
-              onPointerDown={() => onInput({ nitro: true })}
-              onPointerUp={() => onInput({ nitro: false })}
-              onPointerLeave={() => onInput({ nitro: false })}
-              onPointerCancel={() => onInput({ nitro: false })}
-              className="h-12 px-4 rounded-xl bg-sky-500/90 border border-white/30 text-slate-950 text-xs font-black flex items-center justify-center gap-1 active:scale-95 touch-none"
-            >
-              <Flame className="w-4 h-4" />
-              <span>氮氣 {hud.nitro}%</span>
-            </button>
+            {showVehicleButton && (
+              <button
+                onClick={onToggleVehicle}
+                className="h-9 px-3 rounded-lg bg-[#0b111c]/90 border border-sky-400/50 text-sky-200 text-[11px] font-bold flex items-center gap-1 active:scale-95"
+              >
+                <CarFront className="w-3.5 h-3.5" />
+                <span>{hud.inVehicle ? '下車' : hud.nearVehiclePrompt?.includes('已上鎖') ? '偷車' : '上車'}</span>
+              </button>
+            )}
+            {showNitro && (
+              <button
+                onPointerDown={() => onInput({ nitro: true })}
+                onPointerUp={() => onInput({ nitro: false })}
+                onPointerLeave={() => onInput({ nitro: false })}
+                onPointerCancel={() => onInput({ nitro: false })}
+                className="h-9 px-3 rounded-lg bg-sky-500/90 text-slate-950 text-[11px] font-black flex items-center gap-1 active:scale-95 touch-none"
+              >
+                <Flame className="w-3.5 h-3.5" />
+                <span>氮氣 {hud.nitro}%</span>
+              </button>
+            )}
           </div>
 
           <button
@@ -329,12 +384,10 @@ export const MobileHud: React.FC<MobileHudProps> = ({
             onPointerUp={() => onInput({ brake: false, handbrake: false })}
             onPointerLeave={() => onInput({ brake: false, handbrake: false })}
             onPointerCancel={() => onInput({ brake: false, handbrake: false })}
-            className={`${
-              isTablet ? 'w-20 h-24' : 'w-16 h-20'
-            } rounded-xl bg-rose-600/90 border-2 border-rose-300/60 text-white font-bold text-sm flex flex-col items-center justify-center active:scale-95 touch-none`}
+            className={`${brakeSize} rounded-xl bg-rose-600/90 border-2 border-rose-300/50 text-white font-bold text-xs flex flex-col items-center justify-center active:scale-95 touch-none`}
           >
             <span>煞車</span>
-            <span className="text-[10px] text-rose-100 mt-0.5">倒車</span>
+            <span className="text-[9px] text-rose-100">倒車</span>
           </button>
 
           <button
@@ -342,12 +395,10 @@ export const MobileHud: React.FC<MobileHudProps> = ({
             onPointerUp={() => onInput({ throttle: false })}
             onPointerLeave={() => onInput({ throttle: false })}
             onPointerCancel={() => onInput({ throttle: false })}
-            className={`${
-              isTablet ? 'w-24 h-28' : 'w-20 h-26'
-            } rounded-xl bg-emerald-500/92 border-2 border-emerald-200/70 text-slate-950 font-black text-base flex flex-col items-center justify-center active:scale-95 touch-none shadow-lg`}
+            className={`${throttleSize} rounded-xl bg-emerald-500/92 border-2 border-emerald-200/60 text-slate-950 font-black text-sm flex flex-col items-center justify-center active:scale-95 touch-none`}
           >
             <span>油門</span>
-            <span className="text-[11px] font-bold mt-0.5">前進</span>
+            <span className="text-[10px] font-bold">前進</span>
           </button>
         </div>
       </div>

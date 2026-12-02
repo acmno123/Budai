@@ -377,7 +377,8 @@ export interface WorldRefs {
       | 'high_heel_stunt'
       | 'haomeili_express'
       | 'campus_courier'
-      | 'beimen_salt_run';
+      | 'beimen_salt_run'
+      | 'puppet_delivery';
     x: number;
     z: number;
     label: string;
@@ -3887,7 +3888,8 @@ export function buildBudaiWorld(
       | 'high_heel_stunt'
       | 'haomeili_express'
       | 'campus_courier'
-      | 'beimen_salt_run';
+      | 'beimen_salt_run'
+      | 'puppet_delivery';
     x: number;
     z: number;
     label: string;
@@ -3899,6 +3901,7 @@ export function buildBudaiWorld(
     { id: 'haomeili_express', x: 168, z: 16, label: '台61線南下好美里直送 (按 E 接取)', color: 0x10b981 },
     { id: 'campus_courier', x: 102, z: 54, label: '布袋全區校際教材急件派送 (按 E 接取)', color: 0xa855f7 },
     { id: 'beimen_salt_run', x: 168, z: 2480, label: '北門井仔腳鹽田急送布袋魚市 (按 E 接取)', color: 0x38bdf8 },
+    { id: 'puppet_delivery', x: 24, z: 88, label: '布袋戲偶急送登台 (按 E 接取)', color: 0xf43f5e },
   ];
 
   const missionTriggers = missionDefs.map((m) => {

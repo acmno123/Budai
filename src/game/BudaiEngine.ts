@@ -48,6 +48,16 @@ import {
   createContactShadowTexture,
   createSmokeParticleTexture,
 } from './textures';
+import {
+  RainSystem,
+  SkyFrame,
+  WEATHER_LABEL,
+  WeatherDirector,
+  createSkyFrame,
+  hourForPreset,
+  presetForHour,
+  sampleSky,
+} from './skyCycle';
 
 const BudaiCoastalShader = {
   uniforms: {
@@ -485,7 +495,10 @@ interface Particle {
   scaleEnd: number;
 }
 
-const _vec3A = new THREE.Vector3();
+// 真實 1 分鐘 = 遊戲 1 小時（約 24 分鐘一天）
+const DAY_HOURS_PER_SEC = 1 / 60;
+// 自適應解析度下限：畫質幾乎無感，但能保住 60FPS
+const MIN_RENDER_SCALE = 0.7;
 const _vec3B = new THREE.Vector3();
 const _vec3C = new THREE.Vector3();
 
@@ -553,6 +566,16 @@ export class BudaiEngine {
   private platform: PlatformMode;
   private bloomEnabled = false;
   private timeOfDay: TimeOfDay = 'sunset';
+  private worldHour = 18;
+  private skyFrame: SkyFrame = createSkyFrame();
+  private weather = new WeatherDirector();
+  private rain!: RainSystem;
+  private envBucket: TimeOfDay | null = null;
+  private envCooldown = 0;
+  private currentEnvRT: THREE.WebGLRenderTarget | null = null;
+  private renderScale = 1;
+  private lowFpsWindows = 0;
+  private highFpsWindows = 0;
   private cameraMode: CameraMode = 'chase';
   private activeTool: PlayerToolId = 'unarmed';
   private flashlightOn = false;
@@ -634,6 +657,13 @@ export class BudaiEngine {
     [130, 208, '布袋國中'],
     [130, -1610, '過溝國中'],
     [224, 1250, '好美國小'],
+  ];
+
+  // 布袋戲偶急送：從海港戲偶社出發，依序送到嘉應廟、郵局與布袋國小
+  private puppetTargets: Array<[number, number, string]> = [
+    [58, 12, '布袋嘉應廟牌樓廣場'],
+    [-6, 204, '布袋郵局 · 鎮民廣場'],
+    [130, 51, '布袋國小校門'],
   ];
 
   // Camera & Feel
@@ -736,6 +766,9 @@ export class BudaiEngine {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0xc98468, 0.00082);
+    this.rain = new RainSystem(this.platform === 'desktop' ? 1400 : 700);
+    this.scene.add(this.rain.object);
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.65, 4800);
 
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
@@ -1571,8 +1604,8 @@ export class BudaiEngine {
     const height = this.container.clientHeight || window.innerHeight;
 
     if (!this.isSoftwareGl) {
-      const pxCap = mode === 'desktop' ? 1.5 : mode === 'tablet' ? 1.25 : 1.05;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, pxCap));
+      this.renderScale = 1;
+      this.applyPixelRatio();
       const shadowRes = mode === 'desktop' ? 1536 : mode === 'tablet' ? 1024 : 512;
       this.sunLight.shadow.mapSize.width = shadowRes;
       this.sunLight.shadow.mapSize.height = shadowRes;
@@ -1633,77 +1666,105 @@ export class BudaiEngine {
   }
 
   public applyTimeOfDay(tod: TimeOfDay): void {
-    this.timeOfDay = tod;
+    this.worldHour = hourForPreset(tod);
+    this.syncDayPhase(true);
+  }
 
-    // Generate authentic outdoor Coastal Sky IBL matching current time-of-day!
+  // --- 連續日夜與天氣：每幀插值；環境貼圖只在時段切換時節流重建 ---
+  private syncDayPhase(force: boolean): void {
+    const bucket = presetForHour(this.worldHour);
+    this.timeOfDay = bucket;
+    if (bucket !== this.envBucket && (force || this.envCooldown <= 0)) {
+      this.rebuildEnvironment(bucket);
+    }
+    sampleSky(this.skyFrame, this.worldHour, this.weather.levels, this.weather.flash);
+    this.applySkyFrame();
+  }
+
+  private rebuildEnvironment(tod: TimeOfDay): void {
     const skyTex = createCoastalEnvTexture(tod);
     const envRT = this.pmremGenerator.fromEquirectangular(skyTex);
-    this.currentEnvMap?.dispose();
+    this.currentEnvRT?.dispose();
+    this.currentEnvRT = envRT;
     this.currentEnvMap = envRT.texture;
     this.scene.environment = this.currentEnvMap;
-
     this.currentSkyTex?.dispose();
     this.currentSkyTex = skyTex;
     this.skyDomeMat.map = skyTex;
     this.skyDomeMat.needsUpdate = true;
+    this.envBucket = tod;
+    this.envCooldown = 2.5;
+  }
 
-    if (tod === 'sunset') {
-      const fogColor = 0xc98468;
-      this.scene.background = new THREE.Color(fogColor);
-      this.scene.fog = new THREE.FogExp2(fogColor, 0.00082);
-      this.sunLight.color.setHex(0xffb56b);
-      this.sunLight.intensity = 2.08;
-      this.sunLight.position.set(-140, 48, 80);
-      this.hemiLight.color.setHex(0x88b0d8);
-      this.hemiLight.groundColor.setHex(0x3a322c);
-      this.hemiLight.intensity = 0.78;
-      this.world.waterMaterial.color.setHex(0x0b435c);
-      this.world.waterUniforms.uSunDir.value.set(-140, 48, 80).normalize();
-      this.world.waterUniforms.uSunColor.value.setHex(0xffcb8c);
-      this.world.waterUniforms.uDeepColor.value.setHex(0x072b42);
-      this.world.waterUniforms.uShallowColor.value.setHex(0x137d8c);
-      this.world.streetLampGlowMats.forEach((m) => (m.emissiveIntensity = 1.0));
-      this.world.signEmissiveMats.forEach((m) => (m.emissiveIntensity = 0.42));
-      this.world.facadeMaterials.forEach((m) => (m.emissiveIntensity = 0.12));
-      if (this.bloomPass) this.bloomPass.strength = 0.24;
-    } else if (tod === 'noon') {
-      const fogColor = 0x99cef0;
-      this.scene.background = new THREE.Color(fogColor);
-      this.scene.fog = new THREE.FogExp2(fogColor, 0.00056);
-      this.sunLight.color.setHex(0xfff6e5);
-      this.sunLight.intensity = 2.15;
-      this.sunLight.position.set(70, 125, 60);
-      this.hemiLight.color.setHex(0x9bd2f8);
-      this.hemiLight.groundColor.setHex(0x4a5248);
-      this.hemiLight.intensity = 0.85;
-      this.world.waterMaterial.color.setHex(0x0a5e8a);
-      this.world.waterUniforms.uSunDir.value.set(70, 125, 60).normalize();
-      this.world.waterUniforms.uSunColor.value.setHex(0xfff8e6);
-      this.world.waterUniforms.uDeepColor.value.setHex(0x083e63);
-      this.world.waterUniforms.uShallowColor.value.setHex(0x16a3a8);
-      this.world.streetLampGlowMats.forEach((m) => (m.emissiveIntensity = 0.15));
-      this.world.signEmissiveMats.forEach((m) => (m.emissiveIntensity = 0.18));
-      this.world.facadeMaterials.forEach((m) => (m.emissiveIntensity = 0.02));
-      if (this.bloomPass) this.bloomPass.strength = 0.14;
+  private applySkyFrame(): void {
+    const f = this.skyFrame;
+    this.sunLight.color.copy(f.sunColor);
+    this.sunLight.intensity = f.sunIntensity;
+    this.hemiLight.color.copy(f.hemiSky);
+    this.hemiLight.groundColor.copy(f.hemiGround);
+    this.hemiLight.intensity = f.hemiIntensity;
+
+    if (!(this.scene.background instanceof THREE.Color)) {
+      this.scene.background = new THREE.Color();
+    }
+    (this.scene.background as THREE.Color).copy(f.fogColor);
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.copy(f.fogColor);
+    fog.density = f.fogDensity;
+    this.skyDomeMat.color.copy(f.domeTint);
+
+    this.world.waterMaterial.color.copy(f.waterBase);
+    this.world.waterUniforms.uSunDir.value.copy(f.sunPos).normalize();
+    this.world.waterUniforms.uSunColor.value.copy(f.waterSun);
+    this.world.waterUniforms.uDeepColor.value.copy(f.waterDeep);
+    this.world.waterUniforms.uShallowColor.value.copy(f.waterShallow);
+
+    for (const m of this.world.streetLampGlowMats) m.emissiveIntensity = f.lampEmissive;
+    for (const m of this.world.signEmissiveMats) m.emissiveIntensity = f.signEmissive;
+    for (const m of this.world.facadeMaterials) m.emissiveIntensity = f.facadeEmissive;
+    if (this.bloomPass) this.bloomPass.strength = f.bloom;
+  }
+
+  // --- 自適應效能：先降像素比（畫質幾乎無感），仍不足才縮短遠景 ---
+  private setRenderScale(scale: number): void {
+    this.renderScale = scale;
+    this.applyPixelRatio();
+  }
+
+  private applyPixelRatio(): void {
+    if (this.isSoftwareGl) return;
+    const cap = this.platform === 'desktop' ? 1.5 : this.platform === 'tablet' ? 1.25 : 1.05;
+    const pr = Math.min(window.devicePixelRatio, cap) * this.renderScale;
+    this.renderer.setPixelRatio(pr);
+    this.composer?.setPixelRatio(pr);
+  }
+
+  private runPerformanceGovernor(fps: number): void {
+    if (fps < 50) {
+      this.lowFpsWindows++;
+      this.highFpsWindows = 0;
+    } else if (fps >= 58) {
+      this.highFpsWindows++;
+      this.lowFpsWindows = 0;
     } else {
-      const fogColor = 0x0b1529;
-      this.scene.background = new THREE.Color(fogColor);
-      this.scene.fog = new THREE.FogExp2(fogColor, 0.00102);
-      this.sunLight.color.setHex(0x7c9ad8);
-      this.sunLight.intensity = 0.85;
-      this.sunLight.position.set(-80, 90, -50);
-      this.hemiLight.color.setHex(0x263b68);
-      this.hemiLight.groundColor.setHex(0x0f172a);
-      this.hemiLight.intensity = 0.65;
-      this.world.waterMaterial.color.setHex(0x062438);
-      this.world.waterUniforms.uSunDir.value.set(-80, 90, -50).normalize();
-      this.world.waterUniforms.uSunColor.value.setHex(0x88b4f0);
-      this.world.waterUniforms.uDeepColor.value.setHex(0x041626);
-      this.world.waterUniforms.uShallowColor.value.setHex(0x0a3b52);
-      this.world.streetLampGlowMats.forEach((m) => (m.emissiveIntensity = 2.2));
-      this.world.signEmissiveMats.forEach((m) => (m.emissiveIntensity = 1.15));
-      this.world.facadeMaterials.forEach((m) => (m.emissiveIntensity = 0.42));
-      if (this.bloomPass) this.bloomPass.strength = 0.42;
+      this.lowFpsWindows = 0;
+      this.highFpsWindows = 0;
+    }
+
+    if (this.lowFpsWindows >= 2) {
+      this.lowFpsWindows = 0;
+      if (this.renderScale > MIN_RENDER_SCALE + 1e-3) {
+        this.setRenderScale(Math.max(MIN_RENDER_SCALE, this.renderScale - 0.1));
+      } else {
+        this.visRangeScale = Math.max(0.55, this.visRangeScale - 0.08);
+      }
+    } else if (this.highFpsWindows >= 6) {
+      this.highFpsWindows = 0;
+      if (this.renderScale < 1) {
+        this.setRenderScale(Math.min(1, this.renderScale + 0.05));
+      } else if (this.visRangeScale < 1) {
+        this.visRangeScale = Math.min(1, this.visRangeScale + 0.05);
+      }
     }
   }
 
@@ -2268,13 +2329,9 @@ export class BudaiEngine {
       this.fpsFrames++;
       if (this.fpsAccum >= 0.5) {
         this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
-        // Adaptive 60FPS Governor: trims distant culling gently if FPS dips below 52
+        // Adaptive 60FPS Governor：降解析度 → 縮遠景；回升時反向恢復
         if (!this.isSoftwareGl && this.phase === 'playing') {
-          if (this.currentFps < 52) {
-            this.visRangeScale = Math.max(0.62, this.visRangeScale - 0.08);
-          } else if (this.currentFps >= 58) {
-            this.visRangeScale = Math.min(1.0, this.visRangeScale + 0.04);
-          }
+          this.runPerformanceGovernor(this.currentFps);
         }
         this.fpsAccum = 0;
         this.fpsFrames = 0;
@@ -2304,6 +2361,17 @@ export class BudaiEngine {
   }
 
   private update(dt: number): void {
+    // 世界時鐘與天氣：暫停與標題畫面不推進
+    if (this.phase !== 'title' && this.phase !== 'paused') {
+      this.worldHour = (this.worldHour + dt * DAY_HOURS_PER_SEC) % 24;
+    }
+    const weatherChanged = this.weather.update(dt);
+    if (weatherChanged && this.phase === 'playing') {
+      this.showToast(`天氣轉變：${WEATHER_LABEL[weatherChanged]}`);
+    }
+    this.envCooldown = Math.max(0, this.envCooldown - dt);
+    this.syncDayPhase(false);
+
     // Animate ocean waves, water normal ripples & moored boats
     this.world.waterUniforms.uTime.value += dt;
     this.world.waterNormalTex.offset.x = (this.world.waterNormalTex.offset.x + dt * 0.025) % 1;
@@ -2539,17 +2607,18 @@ export class BudaiEngine {
 
     const px = this.currentVehicle ? this.currentVehicle.x : this.playerX;
     const pz = this.currentVehicle ? this.currentVehicle.z : this.playerZ;
-    const sunOffset =
-      this.timeOfDay === 'sunset'
-        ? _vec3A.set(-140, 48, 80)
-        : this.timeOfDay === 'noon'
-          ? _vec3A.set(70, 125, 60)
-          : _vec3A.set(-80, 90, -50);
+    const sunOffset = this.skyFrame.sunPos;
     this.sunLight.position.set(px + sunOffset.x, sunOffset.y, pz + sunOffset.z);
     this.sunLight.target.position.set(px, 0, pz);
 
     this.updateCamera(dt);
     this.skyDome.position.copy(this.camera.position);
+
+    const rainPlayerY = this.currentVehicle ? this.currentVehicle.y : this.playerY;
+    const rainIndoor = !!this.getCurrentInteriorZone(px, rainPlayerY, pz);
+    const wl = this.weather.levels;
+    const rainAmount = rainIndoor ? 0 : Math.max(wl.rain, wl.storm);
+    this.rain.update(dt, this.camera.position, rainAmount, -0.5 - 0.6 * wl.storm);
 
     const spdRatio = this.currentVehicle
       ? Math.abs(this.currentVehicle.speed) / this.currentVehicle.maxSpeed
@@ -3248,6 +3317,18 @@ export class BudaiEngine {
           this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
           this.showToast(`教材送達 (${this.mission.progress}/${this.mission.total})！下一站：${nextPt[2]}`);
         }
+      } else if (this.mission.id === 'puppet_delivery' && distToTarget < 14) {
+        this.mission.progress++;
+        this.audio.playPickup();
+        if (this.mission.progress >= this.mission.total) {
+          this.completeMission(2600, '布袋戲偶順利登台！掌中戲開演，獲得賞金 $2,600');
+        } else {
+          const nextPt = this.puppetTargets[this.mission.progress];
+          this.mission.targetX = nextPt[0];
+          this.mission.targetZ = nextPt[1];
+          this.missionWaypointMesh.position.set(nextPt[0], 14, nextPt[1]);
+          this.showToast(`戲偶送達 (${this.mission.progress}/${this.mission.total})！下一站：${nextPt[2]}`);
+        }
       }
     }
   }
@@ -3429,6 +3510,22 @@ export class BudaiEngine {
           this.missionWaypointMesh.position.set(pt[0], 14, pt[1]);
           this.missionWaypointMesh.visible = true;
           this.showToast(`任務開始：派送教材至 ${pt[2]} 等 4 所布袋校區！`);
+        } else if (m.id === 'puppet_delivery') {
+          const pt = this.puppetTargets[0];
+          this.mission = {
+            active: true,
+            id: 'puppet_delivery',
+            title: '布袋戲偶急送登台',
+            objective: '依序將布袋戲偶送到嘉應廟牌樓、布袋郵局與布袋國小校門，讓掌中戲準時開演',
+            timeLeft: 240,
+            targetX: pt[0],
+            targetZ: pt[1],
+            progress: 0,
+            total: this.puppetTargets.length,
+          };
+          this.missionWaypointMesh.position.set(pt[0], 14, pt[1]);
+          this.missionWaypointMesh.visible = true;
+          this.showToast(`任務開始：戲偶箱已上車，先送往 ${pt[2]}！`);
         }
         return;
       }
@@ -3990,6 +4087,10 @@ export class BudaiEngine {
       wastedReason: this.wastedReason,
       platform: this.platform,
       timeOfDay: this.timeOfDay,
+      worldHour: this.worldHour,
+      weather: this.weather.state,
+      weatherLabel: WEATHER_LABEL[this.weather.state],
+      renderScale: this.renderScale,
       cameraMode: this.cameraMode,
       protagonist: this.activeProtagonist,
       protagonistName: this.activeProtagonist === 'ahhai' ? '阿海 Ah-Hai' : '小嵐 Xiao-Lan',
@@ -4077,8 +4178,9 @@ export class BudaiEngine {
     this.audio.dispose();
     this.contactShadowTex.dispose();
     this.smokeTex.dispose();
-    this.currentEnvMap?.dispose();
+    this.currentEnvRT?.dispose();
     this.currentSkyTex?.dispose();
+    this.rain?.dispose();
     this.pmremGenerator.dispose();
     this.world.disposables.forEach((d) => d.dispose());
     this.composer?.dispose();

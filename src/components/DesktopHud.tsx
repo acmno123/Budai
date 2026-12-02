@@ -247,7 +247,12 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                 className="h-9 px-2.5 rounded-lg bg-[#0b111c]/92 hover:bg-slate-800 border border-white/12 text-slate-200 text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
               >
                 <Sun className="w-3.5 h-3.5 text-amber-400" />
-                <span>{hud.timeOfDay === 'sunset' ? '夕陽' : hud.timeOfDay === 'noon' ? '正午' : '夜晚'}</span>
+                <span>
+                  {`${String(Math.floor(hud.worldHour)).padStart(2, '0')}:${String(
+                    Math.floor((hud.worldHour % 1) * 60)
+                  ).padStart(2, '0')}`}{' '}
+                  · {hud.weatherLabel}
+                </span>
               </button>
 
               <button

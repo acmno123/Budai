@@ -28,6 +28,8 @@ interface BudaiFullMapModalProps {
   onFastTravel: (x: number, z: number, name: string) => void;
   onClearGps: () => void;
   onClose: () => void;
+  worldClock?: string;
+  weatherLabel?: string;
 }
 
 const GOOGLE_MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '';
@@ -148,6 +150,8 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
   onFastTravel,
   onClearGps,
   onClose,
+  worldClock,
+  weatherLabel,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [mapMode, setMapMode] = useState<'google' | 'tactical'>(
@@ -608,6 +612,12 @@ export const BudaiFullMapModal: React.FC<BudaiFullMapModalProps> = ({
               <div className="text-xs font-bold text-amber-400">
                 嘉義縣布袋鎮 ↔ 台南市北門區實景與 3D 地圖同步系統 (點擊地圖設 GPS · 約 2.9km × 5.5km)
               </div>
+              {(worldClock || weatherLabel) && (
+                <div className="mt-1 flex items-center gap-2 text-[11px] font-mono-num text-slate-300">
+                  {worldClock && <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10">{worldClock}</span>}
+                  {weatherLabel && <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10">{weatherLabel}</span>}
+                </div>
+              )}
               <h3 className="text-lg font-black text-white">布袋鎮 × 台南北門地標、聚落與完整路網圖</h3>
             </div>
             <div className="flex items-center gap-1.5">
