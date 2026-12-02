@@ -55,7 +55,10 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
   onUseCamera,
   onOpenLivePartner,
 }) => {
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  // 操作鍵預設收起，需要時再展開
+  const [dockCollapsed, setDockCollapsed] = useState(true);
+  // 右上角快捷按鈕預設收起，只留下快捷鍵切換
+  const [quickOpen, setQuickOpen] = useState(false);
   const storyLine = useWeatherDialogueLine(hud.story.activeDialogue, hud.weather);
 
   const toolLabelMap = {
@@ -85,14 +88,18 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
               {hud.district}
             </div>
             <div className="text-xs text-slate-300 mt-1 flex items-center gap-2 flex-wrap font-mono-num">
-              <span>鮮蚵包裹 {hud.packagesFound}/{hud.packagesTotal}</span>
-              <span aria-hidden="true">·</span>
-              <span className="text-amber-200">海鹽 {hud.saltBags} 包</span>
-              <span aria-hidden="true">·</span>
-              <span className={hud.fps >= 55 ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'}>
-                {hud.fps} FPS
-              </span>
-              <span aria-hidden="true">·</span>
+              {hud.packagesFound > 0 && (
+                <>
+                  <span>鮮蚵包裹 {hud.packagesFound}/{hud.packagesTotal}</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
+              {(hud.saltBags > 0 || hud.saltDryingActive) && (
+                <>
+                  <span className="text-amber-200">海鹽 {hud.saltBags} 包</span>
+                  <span aria-hidden="true">·</span>
+                </>
+              )}
               <span className="text-sky-300">裝備：{toolLabelMap[hud.activeTool]}</span>
             </div>
             {hud.gpsTarget && (
@@ -156,7 +163,17 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
               ))}
             </div>
 
-            <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap justify-end max-w-[680px]">
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <button
+                onClick={() => setQuickOpen((v) => !v)}
+                title="展開／收起快捷按鈕"
+                className="h-9 px-2.5 rounded-lg bg-[#0b111c]/92 hover:bg-slate-800 border border-white/12 text-slate-200 text-xs flex items-center gap-1 cursor-pointer transition-colors"
+              >
+                {quickOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                <span>快捷</span>
+              </button>
+              {quickOpen && (
+            <div className="flex items-center gap-1.5 flex-wrap justify-end max-w-[680px]">
               <button
                 onClick={onOpenMultiplayer}
                 title="開啟線上多人連線大廳與聊天室 (L)"
@@ -290,6 +307,8 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
                 <Pause className="w-4 h-4" />
               </button>
             </div>
+              )}
+            </div>
           </div>
 
           <div className="bg-[#0b111c]/92 border border-white/12 px-4 py-1.5 rounded-lg text-right flex items-center gap-3">
@@ -390,7 +409,8 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
           )}
         </div>
 
-        {/* Bottom-Right: GTA Digital Speedometer & Nitro */}
+        {/* Bottom-Right: GTA Digital Speedometer & Nitro（只在開車或靠近車輛時顯示） */}
+        {(hud.inVehicle || hud.nearVehiclePrompt) && (
         <div className="bg-[#0b111c]/92 border border-white/12 px-5 py-3 rounded-lg min-w-[190px] text-right">
           <div className="text-xs text-slate-400 font-medium truncate">
             {hud.vehicleName}
@@ -416,6 +436,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );

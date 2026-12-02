@@ -326,6 +326,13 @@ export class WeatherDirector {
   private stateTimer = randRange(200, 420); // 真實秒數
   private thunderTimer = 0;
 
+  /** 手動切換天氣（測試與選單用）：立即設定目標，強度仍會平滑過渡。 */
+  force(next: WeatherState): void {
+    this.state = next;
+    this.target = WEATHER_TARGET[next];
+    this.stateTimer = randRange(200, 420);
+  }
+
   /** 回傳天氣是否在這一幀切換（供 UI 提示）。 */
   update(dt: number): WeatherState | null {
     let changed: WeatherState | null = null;

@@ -255,6 +255,7 @@ export default function App() {
           onOpenMultiplayer={() => setShowMultiplayer(true)}
           onUseCamera={() => engineRef.current?.useCameraPhotoCheckin()}
           onOpenLivePartner={() => setShowLivePartner(true)}
+          onCycleWeather={() => engineRef.current?.cycleWeather()}
         />
       )}
 

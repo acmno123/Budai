@@ -65,6 +65,8 @@ export interface SchoolCampusDef {
 export interface MinimapBlip {
   x: number;
   z: number;
+  /** 放大顯示（例如目前進行中的任務） */
+  emphasis?: boolean;
   type: 'mission' | 'police' | 'package' | 'spray' | 'gas' | 'gps' | 'story' | 'school' | 'salt' | 'player';
   color: string;
   label?: string;
@@ -198,4 +200,5 @@ export interface MobileInputState {
   brake: boolean;
   handbrake: boolean;
   nitro: boolean;
+  jump: boolean;
 }

@@ -301,9 +301,21 @@ export const RadarMinimap: React.FC<RadarMinimapProps> = ({
 
       ctx.save();
       ctx.translate(bx, by);
+      const emph = b.emphasis ? 1.6 : 1;
+      ctx.scale(emph, emph);
       ctx.fillStyle = b.color;
       ctx.strokeStyle = '#080c14';
       ctx.lineWidth = 1.4;
+      if (dist > maxDist) {
+        // 超出範圍：標記釘在雷達邊緣，外圈加一圈光環讓它更醒目
+        ctx.save();
+        ctx.strokeStyle = b.color;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 7, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       if (b.type === 'story') {
         // Diamond beacon

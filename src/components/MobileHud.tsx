@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Briefcase,
   Camera,
@@ -45,6 +45,7 @@ interface MobileHudProps {
   onOpenMultiplayer: () => void;
   onUseCamera: () => void;
   onOpenLivePartner: () => void;
+  onCycleWeather: () => void;
 }
 
 const WEATHER_ICON: Record<WeatherState, React.FC<{ className?: string }>> = {
@@ -78,6 +79,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
   onOpenMultiplayer,
   onUseCamera,
   onOpenLivePartner,
+  onCycleWeather,
 }) => {
   const stickRef = useRef<HTMLDivElement | null>(null);
   const [knobOffset, setKnobOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -106,6 +108,21 @@ export const MobileHud: React.FC<MobileHudProps> = ({
     : 0;
 
   const WeatherIcon = WEATHER_ICON[hud.weather] ?? Sun;
+
+  // 時間與天氣標籤平常隱藏，天氣變化時顯示 6 秒，或打開選單時顯示
+  const [clockFlash, setClockFlash] = useState(false);
+  const weatherSeen = useRef<WeatherState | null>(null);
+  useEffect(() => {
+    if (weatherSeen.current === null) {
+      weatherSeen.current = hud.weather;
+      return;
+    }
+    if (weatherSeen.current === hud.weather) return;
+    weatherSeen.current = hud.weather;
+    setClockFlash(true);
+    const timer = window.setTimeout(() => setClockFlash(false), 6000);
+    return () => window.clearTimeout(timer);
+  }, [hud.weather]);
 
   const updateStick = (clientX: number, clientY: number) => {
     const el = stickRef.current;
@@ -165,6 +182,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
       onClick: runAndClose(onSwitchProtagonist),
     },
     { key: 'time', label: '切換時段', icon: Sunrise, tone: 'text-amber-400', onClick: runAndClose(onCycleTime) },
+    { key: 'weather', label: '切換天氣', icon: CloudRain, tone: 'text-sky-300', onClick: runAndClose(onCycleWeather) },
     {
       key: 'mute',
       label: hud.isMuted ? '取消靜音' : '靜音',
@@ -197,14 +215,17 @@ export const MobileHud: React.FC<MobileHudProps> = ({
           onOpenMap={onOpenMap}
         />
 
-        <div className="flex items-center gap-1.5 bg-[#0b111c]/85 border border-white/10 rounded-md px-2 py-0.5 text-[10px] font-mono-num text-slate-100">
-          <Clock className="w-3 h-3 text-amber-300" />
-          <span>{formatWorldClock(hud.worldHour)}</span>
-          <span className="w-px h-3 bg-white/15" />
-          <WeatherIcon className="w-3 h-3 text-sky-300" />
-          <span className="whitespace-nowrap">{hud.weatherLabel}</span>
-        </div>
+        {(clockFlash || menuOpen) && (
+          <div className="flex items-center gap-1.5 bg-[#0b111c]/85 border border-white/10 rounded-md px-2 py-0.5 text-[10px] font-mono-num text-slate-100">
+            <Clock className="w-3 h-3 text-amber-300" />
+            <span>{formatWorldClock(hud.worldHour)}</span>
+            <span className="w-px h-3 bg-white/15" />
+            <WeatherIcon className="w-3 h-3 text-sky-300" />
+            <span className="whitespace-nowrap">{hud.weatherLabel}</span>
+          </div>
+        )}
 
+        {/* 導航與任務合併成一行：任務進行中會直接顯示剩餘時間 */}
         {navTarget && (
           <div
             className={`flex items-center gap-1.5 bg-[#0b111c]/85 border border-white/10 rounded-md px-2 py-0.5 text-[10px] max-w-[60vw] ${navTarget.tone}`}
@@ -212,12 +233,11 @@ export const MobileHud: React.FC<MobileHudProps> = ({
             <Navigation className="w-3 h-3 shrink-0" />
             <span className="truncate">{navTarget.label}</span>
             <span className="font-mono-num text-white shrink-0">{navDistance}m</span>
-          </div>
-        )}
-
-        {hud.mission.active && (
-          <div className="bg-[#0b111c]/85 border border-amber-400/30 rounded-md px-2 py-0.5 text-[10px] text-amber-300 font-mono-num max-w-[60vw] truncate">
-            {hud.mission.title} · {Math.max(0, Math.ceil(hud.mission.timeLeft))}s
+            {hud.mission.active && (
+              <span className="font-mono-num text-amber-200 shrink-0">
+                {Math.max(0, Math.ceil(hud.mission.timeLeft))}s
+              </span>
+            )}
           </div>
         )}
       </div>
@@ -347,62 +367,106 @@ export const MobileHud: React.FC<MobileHudProps> = ({
           </div>
         </div>
 
-        <div className="pointer-events-auto flex items-end gap-2">
-          <div className="flex flex-col items-end gap-1.5">
-            {showCamera && (
-              <button
-                onClick={onUseCamera}
-                className="h-9 px-3 rounded-lg bg-sky-400 text-slate-950 text-[11px] font-black flex items-center gap-1 active:scale-95"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>拍照 +$350</span>
-              </button>
-            )}
-            {showVehicleButton && (
+        {hud.inVehicle ? (
+          <div className="pointer-events-auto flex items-end gap-2">
+            <div className="flex flex-col items-end gap-1.5">
+              {showCamera && (
+                <button
+                  onClick={onUseCamera}
+                  className="h-9 px-3 rounded-lg bg-gradient-to-b from-sky-300 to-sky-500 text-slate-950 text-[11px] font-black flex items-center gap-1 shadow-[0_0_14px_rgba(56,189,248,0.45)] active:scale-95"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>拍照 +$350</span>
+                </button>
+              )}
               <button
                 onClick={onToggleVehicle}
                 className="h-9 px-3 rounded-lg bg-[#0b111c]/90 border border-sky-400/50 text-sky-200 text-[11px] font-bold flex items-center gap-1 active:scale-95"
               >
                 <CarFront className="w-3.5 h-3.5" />
-                <span>{hud.inVehicle ? '下車' : hud.nearVehiclePrompt?.includes('已上鎖') ? '偷車' : '上車'}</span>
+                <span>下車</span>
               </button>
-            )}
-            {showNitro && (
-              <button
-                onPointerDown={() => onInput({ nitro: true })}
-                onPointerUp={() => onInput({ nitro: false })}
-                onPointerLeave={() => onInput({ nitro: false })}
-                onPointerCancel={() => onInput({ nitro: false })}
-                className="h-9 px-3 rounded-lg bg-sky-500/90 text-slate-950 text-[11px] font-black flex items-center gap-1 active:scale-95 touch-none"
-              >
-                <Flame className="w-3.5 h-3.5" />
-                <span>氮氣 {hud.nitro}%</span>
-              </button>
-            )}
+              {showNitro && (
+                <button
+                  onPointerDown={() => onInput({ nitro: true })}
+                  onPointerUp={() => onInput({ nitro: false })}
+                  onPointerLeave={() => onInput({ nitro: false })}
+                  onPointerCancel={() => onInput({ nitro: false })}
+                  className="h-9 px-3 rounded-lg bg-gradient-to-b from-sky-300 to-sky-600 text-slate-950 text-[11px] font-black flex items-center gap-1 shadow-[0_0_14px_rgba(56,189,248,0.5)] active:scale-95 touch-none"
+                >
+                  <Flame className="w-3.5 h-3.5" />
+                  <span>氮氣 {hud.nitro}%</span>
+                </button>
+              )}
+            </div>
+
+            <button
+              onPointerDown={() => onInput({ brake: true, handbrake: true })}
+              onPointerUp={() => onInput({ brake: false, handbrake: false })}
+              onPointerLeave={() => onInput({ brake: false, handbrake: false })}
+              onPointerCancel={() => onInput({ brake: false, handbrake: false })}
+              className={`${brakeSize} rounded-xl bg-gradient-to-b from-rose-500 to-rose-700 border-2 border-rose-200/50 text-white font-bold text-xs flex flex-col items-center justify-center shadow-[0_0_14px_rgba(244,63,94,0.35)] active:scale-95 touch-none`}
+            >
+              <span>煞車</span>
+              <span className="text-[9px] text-rose-100">倒車</span>
+            </button>
+
+            <button
+              onPointerDown={() => onInput({ throttle: true })}
+              onPointerUp={() => onInput({ throttle: false })}
+              onPointerLeave={() => onInput({ throttle: false })}
+              onPointerCancel={() => onInput({ throttle: false })}
+              className={`${throttleSize} rounded-xl bg-gradient-to-b from-emerald-300 to-emerald-600 border-2 border-emerald-100/70 text-slate-950 font-black text-sm flex flex-col items-center justify-center shadow-[0_0_18px_rgba(16,185,129,0.45)] active:scale-95 touch-none`}
+            >
+              <span>油門</span>
+              <span className="text-[10px] font-bold">前進</span>
+            </button>
           </div>
+        ) : (
+          <div className="pointer-events-auto flex items-end gap-2">
+            <div className="flex flex-col items-end gap-1.5">
+              {showCamera && (
+                <button
+                  onClick={onUseCamera}
+                  className="h-9 px-3 rounded-lg bg-gradient-to-b from-sky-300 to-sky-500 text-slate-950 text-[11px] font-black flex items-center gap-1 shadow-[0_0_14px_rgba(56,189,248,0.45)] active:scale-95"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>拍照 +$350</span>
+                </button>
+              )}
+              {showVehicleButton && (
+                <button
+                  onClick={onToggleVehicle}
+                  className="h-9 px-3 rounded-lg bg-[#0b111c]/90 border border-sky-400/50 text-sky-200 text-[11px] font-bold flex items-center gap-1 active:scale-95"
+                >
+                  <CarFront className="w-3.5 h-3.5" />
+                  <span>{hud.nearVehiclePrompt?.includes('已上鎖') ? '偷車' : '上車'}</span>
+                </button>
+              )}
+            </div>
 
-          <button
-            onPointerDown={() => onInput({ brake: true, handbrake: true })}
-            onPointerUp={() => onInput({ brake: false, handbrake: false })}
-            onPointerLeave={() => onInput({ brake: false, handbrake: false })}
-            onPointerCancel={() => onInput({ brake: false, handbrake: false })}
-            className={`${brakeSize} rounded-xl bg-rose-600/90 border-2 border-rose-300/50 text-white font-bold text-xs flex flex-col items-center justify-center active:scale-95 touch-none`}
-          >
-            <span>煞車</span>
-            <span className="text-[9px] text-rose-100">倒車</span>
-          </button>
+            {/* 步行時：衝刺與跳躍（車內才有油門與煞車） */}
+            <button
+              onPointerDown={() => onInput({ nitro: true })}
+              onPointerUp={() => onInput({ nitro: false })}
+              onPointerLeave={() => onInput({ nitro: false })}
+              onPointerCancel={() => onInput({ nitro: false })}
+              className={`${brakeSize} rounded-full bg-gradient-to-b from-amber-300 to-amber-600 border-2 border-amber-100/60 text-slate-950 font-black text-xs flex flex-col items-center justify-center shadow-[0_0_14px_rgba(251,191,36,0.4)] active:scale-95 touch-none`}
+            >
+              <span>衝刺</span>
+            </button>
 
-          <button
-            onPointerDown={() => onInput({ throttle: true })}
-            onPointerUp={() => onInput({ throttle: false })}
-            onPointerLeave={() => onInput({ throttle: false })}
-            onPointerCancel={() => onInput({ throttle: false })}
-            className={`${throttleSize} rounded-xl bg-emerald-500/92 border-2 border-emerald-200/60 text-slate-950 font-black text-sm flex flex-col items-center justify-center active:scale-95 touch-none`}
-          >
-            <span>油門</span>
-            <span className="text-[10px] font-bold">前進</span>
-          </button>
-        </div>
+            <button
+              onPointerDown={() => onInput({ jump: true })}
+              onPointerUp={() => onInput({ jump: false })}
+              onPointerLeave={() => onInput({ jump: false })}
+              onPointerCancel={() => onInput({ jump: false })}
+              className={`${throttleSize} rounded-full bg-gradient-to-b from-sky-300 to-sky-600 border-2 border-sky-100/70 text-slate-950 font-black text-sm flex flex-col items-center justify-center shadow-[0_0_18px_rgba(56,189,248,0.5)] active:scale-95 touch-none`}
+            >
+              <span>跳躍</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

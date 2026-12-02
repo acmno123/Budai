@@ -22,6 +22,7 @@ import {
   StoryDialogue,
   StoryState,
   TimeOfDay,
+  WeatherState,
   VehicleKind,
   WastedReason,
 } from '../types/game';
@@ -520,6 +521,11 @@ const DAY_HOURS_PER_SEC = 1 / 60;
 const MIN_RENDER_SCALE = 0.7;
 // 目標畫面間隔：固定 60FPS 節奏（高刷新螢幕會略過多餘的幀）
 const FRAME_INTERVAL_MS = 1000 / 60;
+// 切換時段時，時間以每秒 3 小時的速度平滑推進（不會瞬間跳變）
+const HOUR_TWEEN_RATE = 3;
+// 環境反射淡出／淡入各需要的秒數
+const ENV_FADE_SEC = 1.2;
+const WEATHER_ORDER: WeatherState[] = ['clear', 'cloudy', 'rain', 'storm'];
 const _vec3B = new THREE.Vector3();
 const _vec3C = new THREE.Vector3();
 
@@ -593,11 +599,17 @@ export class BudaiEngine {
   private rain!: RainSystem;
   private envBucket: TimeOfDay | null = null;
   private envCooldown = 0;
+  // 環境反射淡入淡出：時段切換時先淡出舊反射，換貼圖後再淡入，避免瞬間跳變
+  private envFade = 1;
+  private envFadeDir: -1 | 0 | 1 = 0;
+  private pendingBucket: TimeOfDay | null = null;
   private currentEnvRT: THREE.WebGLRenderTarget | null = null;
   private renderScale = 1;
   private lowFpsWindows = 0;
   private lastFrameStampMs = 0;
   private wading = false;
+  private hourTarget: number | null = null;
+  private signalTime = 0;
   private highFpsWindows = 0;
   private cameraMode: CameraMode = 'chase';
   private activeTool: PlayerToolId = 'unarmed';
@@ -736,6 +748,7 @@ export class BudaiEngine {
     brake: false,
     handbrake: false,
     nitro: false,
+    jump: false,
   };
 
   // Loop & Timing + 60FPS Governor
@@ -802,6 +815,7 @@ export class BudaiEngine {
       side: THREE.BackSide,
       fog: false,
       depthWrite: false,
+      transparent: true,
     });
     this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(4300, 32, 16), this.skyDomeMat);
     this.scene.add(this.skyDome);
@@ -1676,7 +1690,9 @@ export class BudaiEngine {
 
   public cycleTimeOfDay(): TimeOfDay {
     const order: TimeOfDay[] = ['sunset', 'noon', 'night'];
-    const next = order[(order.indexOf(this.timeOfDay) + 1) % order.length];
+    // 若正在過渡中，以目標時段為基準，連按也會依序前進
+    const current = this.hourTarget !== null ? presetForHour(this.hourTarget) : this.timeOfDay;
+    const next = order[(order.indexOf(current) + 1) % order.length];
     this.applyTimeOfDay(next);
     const names: Record<TimeOfDay, string> = {
       sunset: '布袋黃金夕陽 (Golden Hour)',
@@ -1689,17 +1705,59 @@ export class BudaiEngine {
   }
 
   public applyTimeOfDay(tod: TimeOfDay): void {
-    this.worldHour = hourForPreset(tod);
-    this.syncDayPhase(true);
+    if (this.phase === 'title') {
+      // 標題畫面：直接設定，方便預覽
+      this.hourTarget = null;
+      this.worldHour = hourForPreset(tod);
+      this.syncDayPhase(true);
+    } else {
+      // 遊戲中：平滑過渡到目標時段
+      this.hourTarget = hourForPreset(tod);
+    }
+  }
+
+  /** 測試與選單用：依序切換天氣（晴 → 多雲 → 陣雨 → 暴雨 → 晴） */
+  public cycleWeather(): WeatherState {
+    const i = WEATHER_ORDER.indexOf(this.weather.state);
+    const next = WEATHER_ORDER[(i + 1) % WEATHER_ORDER.length];
+    this.weather.force(next);
+    this.showToast(`天氣：${WEATHER_LABEL[next]}`);
+    return next;
   }
 
   // --- 連續日夜與天氣：每幀插值；環境貼圖只在時段切換時節流重建 ---
-  private syncDayPhase(force: boolean): void {
+  private syncDayPhase(force: boolean, dt = 0): void {
     const bucket = presetForHour(this.worldHour);
     this.timeOfDay = bucket;
-    if (bucket !== this.envBucket && (force || this.envCooldown <= 0)) {
+
+    if (force) {
       this.rebuildEnvironment(bucket);
+      this.envFade = 1;
+      this.envFadeDir = 0;
+      this.pendingBucket = null;
+    } else if (bucket !== this.envBucket) {
+      this.pendingBucket = bucket;
+      this.envFadeDir = -1;
+    } else if (this.pendingBucket !== null) {
+      // 時間又回到目前的時段：取消切換，淡回來
+      this.pendingBucket = null;
+      this.envFadeDir = 1;
     }
+
+    if (this.envFadeDir !== 0) {
+      this.envFade = THREE.MathUtils.clamp(this.envFade + (this.envFadeDir * dt) / ENV_FADE_SEC, 0, 1);
+      if (this.envFadeDir < 0 && this.envFade <= 0) {
+        this.rebuildEnvironment(this.pendingBucket ?? bucket);
+        this.pendingBucket = null;
+        this.envFadeDir = 1;
+      } else if (this.envFadeDir > 0 && this.envFade >= 1) {
+        this.envFadeDir = 0;
+      }
+    }
+
+    this.scene.environmentIntensity = this.envFade;
+    this.skyDomeMat.opacity = this.envFade;
+
     sampleSky(this.skyFrame, this.worldHour, this.weather.levels, this.weather.flash);
     this.applySkyFrame();
   }
@@ -2252,6 +2310,7 @@ export class BudaiEngine {
       brake: false,
       handbrake: false,
       nitro: false,
+      jump: false,
     };
   };
 
@@ -2397,14 +2456,27 @@ export class BudaiEngine {
   private update(dt: number): void {
     // 世界時鐘與天氣：暫停與標題畫面不推進
     if (this.phase !== 'title' && this.phase !== 'paused') {
-      this.worldHour = (this.worldHour + dt * DAY_HOURS_PER_SEC) % 24;
+      if (this.hourTarget !== null) {
+        // 最短路徑平滑過渡（例如 23 點到 1 點會走過午夜）
+        const diff = ((this.hourTarget - this.worldHour + 12) % 24 + 24) % 24 - 12;
+        const step = dt * HOUR_TWEEN_RATE;
+        if (Math.abs(diff) <= step) {
+          this.worldHour = this.hourTarget;
+          this.hourTarget = null;
+        } else {
+          this.worldHour += Math.sign(diff) * step;
+        }
+      }
+      this.worldHour = (this.worldHour + dt * DAY_HOURS_PER_SEC + 24) % 24;
     }
+    this.signalTime += dt;
+    this.world.updateSignals(this.signalTime);
     const weatherChanged = this.weather.update(dt);
     if (weatherChanged && this.phase === 'playing') {
       this.showToast(`天氣轉變：${WEATHER_LABEL[weatherChanged]}`);
     }
     this.envCooldown = Math.max(0, this.envCooldown - dt);
-    this.syncDayPhase(false);
+    this.syncDayPhase(false, dt);
 
     // Animate ocean waves, water normal ripples & moored boats
     this.world.waterUniforms.uTime.value += dt;
@@ -2590,6 +2662,7 @@ export class BudaiEngine {
     }
     if (this.justPressed.has('KeyC')) this.cycleCameraMode();
     if (this.justPressed.has('KeyT')) this.cycleTimeOfDay();
+    if (this.justPressed.has('KeyY')) this.cycleWeather();
     if (this.justPressed.has('KeyN')) this.toggleMute();
     if (this.justPressed.has('KeyH')) this.triggerHorn();
     if (this.justPressed.has('KeyV')) this.switchProtagonist();
@@ -2863,7 +2936,7 @@ export class BudaiEngine {
     }
 
     const groundY = this.world.groundHeightAt(this.playerX, this.playerZ, this.playerY);
-    if (this.heldKeys.has('Space') && this.playerY <= groundY + 0.05) {
+    if ((this.heldKeys.has('Space') || this.mobileInput.jump) && this.playerY <= groundY + 0.05) {
       this.playerVy = 7.4;
     }
     this.playerVy -= 20 * dt;
@@ -4046,6 +4119,7 @@ export class BudaiEngine {
         z: this.mission.targetZ,
         type: 'mission',
         color: '#facc15',
+        emphasis: true,
       });
     } else {
       for (const m of this.world.missionTriggers) {

@@ -377,6 +377,7 @@ export interface WorldRefs {
   groundHeightAt: (x: number, z: number, currentY?: number) => number;
   isWaterAt: (x: number, z: number) => boolean;
   isShallowWadingAt: (x: number, z: number) => boolean;
+  updateSignals: (time: number) => void;
   getDistrictAt: (x: number, z: number, currentY?: number) => string;
   sprayZone: { x: number; z: number; radius: number };
   fuelZone: { x: number; z: number; radius: number };
@@ -1226,19 +1227,19 @@ export function buildBudaiWorld(
   track(redLensGeo);
 
   const totalArms = signalArms.length;
+  const yellowLightMat = track(new THREE.MeshStandardMaterial({ color: 0xfacc15, emissive: 0xf59e0b, emissiveIntensity: 1.7 }));
   const sigMastInst = new THREE.InstancedMesh(sigMastGeo, signalPoleMat, totalArms);
   const sigArmInst = new THREE.InstancedMesh(sigArmGeo, signalPoleMat, totalArms);
   const sigBoxInst = new THREE.InstancedMesh(sigBoxGeo, signalHousingMat, totalArms);
   const pedBoxInst = new THREE.InstancedMesh(pedBoxGeo, pedBoxMat, totalArms);
-  const yellowSocketInst = new THREE.InstancedMesh(yellowLensGeo, yellowDimMat, totalArms);
-
-  const greenArms = signalArms.filter((s) => s.isGreen);
-  const redArms = signalArms.filter((s) => !s.isGreen);
-
-  const activeGreenInst = new THREE.InstancedMesh(greenLensGeo, greenLightMat, greenArms.length);
-  const dimGreenInst = new THREE.InstancedMesh(greenLensGeo, dimSocketMat, redArms.length);
-  const activeRedInst = new THREE.InstancedMesh(redLensGeo, redLightMat, redArms.length);
-  const dimRedInst = new THREE.InstancedMesh(redLensGeo, dimSocketMat, greenArms.length);
+  // 暗色燈座：燈沒亮時仍看得到燈的外型
+  const dimGreenSocketInst = new THREE.InstancedMesh(greenLensGeo, dimSocketMat, totalArms);
+  const dimYellowSocketInst = new THREE.InstancedMesh(yellowLensGeo, yellowDimMat, totalArms);
+  const dimRedSocketInst = new THREE.InstancedMesh(redLensGeo, dimSocketMat, totalArms);
+  // 亮燈：依相位顯示（縮放為 0 即隱藏）
+  const litGreenInst = new THREE.InstancedMesh(greenLensGeo, greenLightMat, totalArms);
+  const litYellowInst = new THREE.InstancedMesh(yellowLensGeo, yellowLightMat, totalArms);
+  const litRedInst = new THREE.InstancedMesh(redLensGeo, redLightMat, totalArms);
 
   signalArms.forEach((sa, idx) => {
     dummy.position.set(sa.x, 0, sa.z);
@@ -1249,34 +1250,75 @@ export function buildBudaiWorld(
     sigArmInst.setMatrixAt(idx, dummy.matrix);
     sigBoxInst.setMatrixAt(idx, dummy.matrix);
     pedBoxInst.setMatrixAt(idx, dummy.matrix);
-    yellowSocketInst.setMatrixAt(idx, dummy.matrix);
+    dimGreenSocketInst.setMatrixAt(idx, dummy.matrix);
+    dimYellowSocketInst.setMatrixAt(idx, dummy.matrix);
+    dimRedSocketInst.setMatrixAt(idx, dummy.matrix);
   });
-  greenArms.forEach((sa, idx) => {
+
+  // 號誌時序：綠 12 秒 → 黃 3 秒 → 全紅 2 秒，兩個方向交替，全長 34 秒
+  const SIG_GREEN = 12;
+  const SIG_YELLOW = 3;
+  const SIG_HALF = 17;
+  const SIG_CYCLE = 34;
+  type LampColor = 0 | 1 | 2; // 0 綠 1 黃 2 紅
+  const lampState: LampColor[] = new Array(totalArms).fill(2);
+  const writeLamp = (inst: THREE.InstancedMesh, idx: number, on: boolean) => {
+    const sa = signalArms[idx];
     dummy.position.set(sa.x, 0, sa.z);
     dummy.rotation.set(0, sa.rotY, 0);
-    dummy.scale.set(1, 1, 1);
+    dummy.scale.setScalar(on ? 1 : 0);
     dummy.updateMatrix();
-    activeGreenInst.setMatrixAt(idx, dummy.matrix);
-    dimRedInst.setMatrixAt(idx, dummy.matrix);
-  });
-  redArms.forEach((sa, idx) => {
-    dummy.position.set(sa.x, 0, sa.z);
-    dummy.rotation.set(0, sa.rotY, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    activeRedInst.setMatrixAt(idx, dummy.matrix);
-    dimGreenInst.setMatrixAt(idx, dummy.matrix);
-  });
+    inst.setMatrixAt(idx, dummy.matrix);
+  };
+  const lampAt = (idx: number, t: number): LampColor => {
+    // 每個路口兩個方向（idx 偶數／奇數），偶數路口從 0 開始、奇數路口從 17 秒開始，確保對向相反
+    const inter = Math.floor(idx / 2);
+    const dir = idx % 2;
+    const base = (inter % 2) * SIG_HALF + dir * SIG_HALF;
+    const phase = (((t + base) % SIG_CYCLE) + SIG_CYCLE) % SIG_CYCLE;
+    if (phase < SIG_GREEN) return 0;
+    if (phase < SIG_GREEN + SIG_YELLOW) return 1;
+    return 2;
+  };
+  const applyLamps = (t: number): boolean => {
+    let changed = false;
+    for (let idx = 0; idx < totalArms; idx++) {
+      const next = lampAt(idx, t);
+      if (next === lampState[idx]) continue;
+      lampState[idx] = next;
+      writeLamp(litGreenInst, idx, next === 0);
+      writeLamp(litYellowInst, idx, next === 1);
+      writeLamp(litRedInst, idx, next === 2);
+      changed = true;
+    }
+    return changed;
+  };
+  applyLamps(0);
+  // 初始化：所有亮燈矩陣先寫入一次（applyLamps 只寫變化的燈）
+  for (let idx = 0; idx < totalArms; idx++) {
+    writeLamp(litGreenInst, idx, lampState[idx] === 0);
+    writeLamp(litYellowInst, idx, lampState[idx] === 1);
+    writeLamp(litRedInst, idx, lampState[idx] === 2);
+  }
+  const updateSignals = (time: number) => {
+    if (applyLamps(time)) {
+      litGreenInst.instanceMatrix.needsUpdate = true;
+      litYellowInst.instanceMatrix.needsUpdate = true;
+      litRedInst.instanceMatrix.needsUpdate = true;
+    }
+  };
+
   [
     sigMastInst,
     sigArmInst,
     sigBoxInst,
     pedBoxInst,
-    yellowSocketInst,
-    activeGreenInst,
-    dimGreenInst,
-    activeRedInst,
-    dimRedInst,
+    dimGreenSocketInst,
+    dimYellowSocketInst,
+    dimRedSocketInst,
+    litGreenInst,
+    litYellowInst,
+    litRedInst,
   ].forEach((inst) => {
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
@@ -3967,6 +4009,7 @@ export function buildBudaiWorld(
     groundHeightAt,
     isWaterAt,
     isShallowWadingAt,
+    updateSignals,
     getDistrictAt,
     sprayZone: { x: 58, z: 120, radius: 6.2 },
     fuelZone: { x: 130, z: 124.5, radius: 5.5 },
