@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useWeatherDialogueLine } from '../hooks/useWeatherDialogueLine';
 import {
   Briefcase,
   Camera,
@@ -55,6 +56,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
   onOpenLivePartner,
 }) => {
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const storyLine = useWeatherDialogueLine(hud.story.activeDialogue, hud.weather);
 
   const toolLabelMap = {
     unarmed: '徒手',
@@ -339,7 +341,7 @@ export const DesktopHud: React.FC<DesktopHudProps> = ({
             <span className="text-slate-400 font-normal">· {hud.story.activeDialogue.role}</span>
           </div>
           <p className="text-sm text-white mt-1 leading-relaxed">
-            「{hud.story.activeDialogue.line}」
+            「{storyLine}」
           </p>
         </div>
       )}

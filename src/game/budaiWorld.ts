@@ -87,6 +87,15 @@ export interface BuildingFootprint {
   color: string;
 }
 
+// 出生點西側的淺灘（港口水域邊緣）：可涉水前進，地面深度約到膝蓋
+export const SHALLOW_WADING_BOUNDS = { minX: -120, maxX: -96, minZ: -28, maxZ: 110 };
+export const SHALLOW_WADING_DEPTH = -0.35;
+
+export function isShallowWadingAt(x: number, z: number): boolean {
+  const b = SHALLOW_WADING_BOUNDS;
+  return x >= b.minX && x < b.maxX && z >= b.minZ && z <= b.maxZ;
+}
+
 export const WORLD_BOUNDS = {
   minX: -1400,
   maxX: 1500,
@@ -367,6 +376,7 @@ export interface WorldRefs {
   };
   groundHeightAt: (x: number, z: number, currentY?: number) => number;
   isWaterAt: (x: number, z: number) => boolean;
+  isShallowWadingAt: (x: number, z: number) => boolean;
   getDistrictAt: (x: number, z: number, currentY?: number) => string;
   sprayZone: { x: number; z: number; radius: number };
   fuelZone: { x: number; z: number; radius: number };
@@ -579,7 +589,7 @@ export function buildBudaiWorld(
       }
     }
 
-    if (isWaterAt(x, z)) return -1.2;
+    if (isWaterAt(x, z)) return isShallowWadingAt(x, z) ? SHALLOW_WADING_DEPTH : -1.2;
     return 0;
   };
 
@@ -3956,6 +3966,7 @@ export function buildBudaiWorld(
     waterUniforms,
     groundHeightAt,
     isWaterAt,
+    isShallowWadingAt,
     getDistrictAt,
     sprayZone: { x: 58, z: 120, radius: 6.2 },
     fuelZone: { x: 130, z: 124.5, radius: 5.5 },

@@ -205,6 +205,11 @@ const BUDAI_STORY_CHAPTERS: StoryChapterDef[] = [
       role: '搭檔通訊',
       accentColor: '#fb7185',
       line: '阿海，漁會加密帳冊被扣在高跟鞋教堂北側。馬上發動車子過布新橋，別讓港口巡邏隊搶先！',
+      weatherLines: {
+        clear: '阿海，今天海面平靜，漁會帳冊還在高跟鞋教堂北側。過布新橋時看好港口巡邏船，別讓他們搶先！',
+        rain: '阿海，路面都是水，漁會帳冊還在高跟鞋教堂北側。過布新橋慢一點，雨刷開著，港口巡邏隊也在雨裡找我們！',
+        storm: '阿海！暴雨加雷電，布新橋面全是積水，帳冊先別急，等我確認巡邏隊位置再動！',
+      },
     },
   },
   {
@@ -221,6 +226,11 @@ const BUDAI_STORY_CHAPTERS: StoryChapterDef[] = [
       role: '行動主導',
       accentColor: '#38bdf8',
       line: '線人把一半金鑰寄放在嘉應廟旁攤位。沿中山路切進市區拿鑰匙，順便避開港警視線。',
+      weatherLines: {
+        clear: '線人把金鑰寄在嘉應廟旁的攤位，今天攤子擺得滿滿的，人多正好混進去。沿中山路走，別太顯眼。',
+        rain: '線人把金鑰寄在嘉應廟旁的攤位，雨一下攤販都收了，巷子裡反而沒什麼人。沿中山路走，小心地上的水。',
+        storm: '暴雨把嘉應廟前的攤子都吹倒了，線人說鑰匙還在，但你要貼著屋簷走，別被風颳進港口！',
+      },
     },
   },
   {
@@ -270,6 +280,10 @@ const BUDAI_STORY_CHAPTERS: StoryChapterDef[] = [
       role: '搭檔通訊',
       accentColor: '#fb7185',
       line: '警車緊咬著不放！直接開進太平路旁的塗裝修車廠重新噴漆，馬上就能消除追蹤訊號！',
+      weatherLines: {
+        clear: '警車還緊咬著不放！直接開進太平路旁的塗裝修車廠重新噴漆，馬上就能消除追蹤訊號！',
+        rain: '警車還在後面！雨水會沖掉車身的泥痕，也會讓他們看不清楚。直接開進太平路旁的塗裝修車廠，趁現在噴漆！',
+      },
     },
   },
   {
@@ -318,6 +332,11 @@ const BUDAI_STORY_CHAPTERS: StoryChapterDef[] = [
       role: '行動主導',
       accentColor: '#38bdf8',
       line: '過溝國小、過溝國中北側就是大風車海堤，海風強到快吹翻車頂——把轉發器架設起來！',
+      weatherLines: {
+        clear: '晴天的海堤風很大，但視野很好。過溝國小、過溝國中北側就是大風車海堤，把轉發器架起來！',
+        rain: '下雨的海堤又濕又滑，風車葉片轉得很響。過溝國小、過溝國中北側的轉發器要快點架，別在堤上久留！',
+        storm: '暴風雨中的風車海堤根本站不穩！轉發器架好就撤，別逞強，我在北側路口等你。',
+      },
     },
   },
   {
@@ -499,6 +518,8 @@ interface Particle {
 const DAY_HOURS_PER_SEC = 1 / 60;
 // 自適應解析度下限：畫質幾乎無感，但能保住 60FPS
 const MIN_RENDER_SCALE = 0.7;
+// 目標畫面間隔：固定 60FPS 節奏（高刷新螢幕會略過多餘的幀）
+const FRAME_INTERVAL_MS = 1000 / 60;
 const _vec3B = new THREE.Vector3();
 const _vec3C = new THREE.Vector3();
 
@@ -575,6 +596,8 @@ export class BudaiEngine {
   private currentEnvRT: THREE.WebGLRenderTarget | null = null;
   private renderScale = 1;
   private lowFpsWindows = 0;
+  private lastFrameStampMs = 0;
+  private wading = false;
   private highFpsWindows = 0;
   private cameraMode: CameraMode = 'chase';
   private activeTool: PlayerToolId = 'unarmed';
@@ -2320,8 +2343,19 @@ export class BudaiEngine {
       this.frameId = window.setTimeout(poll, 5);
     };
 
-    const tick = () => {
+    const tick = (now?: number) => {
       if (this.disposed) return;
+      // 60FPS 節流：120/144Hz 螢幕每兩幀才模擬與繪製一次，讓節奏固定在 60
+      const stamp = now ?? performance.now();
+      if (
+        !this.isSoftwareGl &&
+        this.lastFrameStampMs > 0 &&
+        stamp - this.lastFrameStampMs < FRAME_INTERVAL_MS - 2
+      ) {
+        this.frameId = requestAnimationFrame(tick);
+        return;
+      }
+      this.lastFrameStampMs = stamp;
       const rawDt = this.clock.getDelta();
       const dt = Math.min(rawDt, 0.05);
 
@@ -2799,6 +2833,12 @@ export class BudaiEngine {
     const sprint = this.heldKeys.has('ShiftLeft') || this.heldKeys.has('ShiftRight') || this.mobileInput.nitro;
     const moveSpeed = sprint ? 11.5 : 6.8;
 
+    const wadingNow = this.world.isShallowWadingAt(this.playerX, this.playerZ);
+    if (wadingNow !== this.wading) {
+      this.wading = wadingNow;
+      if (wadingNow) this.showToast('進入淺灘：涉水前進中，速度減慢');
+    }
+
     const inputLen = Math.hypot(moveFwd, moveStrafe);
     if (inputLen > 0.08) {
       // Camera yaw remains strictly independent when walking; only character model faces move direction
@@ -2806,10 +2846,13 @@ export class BudaiEngine {
       const localAngle = Math.atan2(moveStrafe, moveFwd);
       const worldMoveYaw = camAngle - localAngle;
 
-      const nx = this.playerX + Math.sin(worldMoveYaw) * moveSpeed * dt;
-      const nz = this.playerZ + Math.cos(worldMoveYaw) * moveSpeed * dt;
+      // 淺灘涉水：速度減慢，但允許走進去（深水仍然擋住）
+      const speedNow = moveSpeed * (this.world.isShallowWadingAt(this.playerX, this.playerZ) ? 0.55 : 1);
+      const nx = this.playerX + Math.sin(worldMoveYaw) * speedNow * dt;
+      const nz = this.playerZ + Math.cos(worldMoveYaw) * speedNow * dt;
 
-      if (!this.world.isWaterAt(nx, nz) && !this.collidesWithBuildings(nx, nz, 0.52, this.playerY)) {
+      const enterable = !this.world.isWaterAt(nx, nz) || this.world.isShallowWadingAt(nx, nz);
+      if (enterable && !this.collidesWithBuildings(nx, nz, 0.52, this.playerY)) {
         this.playerX = THREE.MathUtils.clamp(nx, WORLD_BOUNDS.minX + 40, WORLD_BOUNDS.maxX - 40);
         this.playerZ = THREE.MathUtils.clamp(nz, WORLD_BOUNDS.minZ + 40, WORLD_BOUNDS.maxZ - 40);
       }

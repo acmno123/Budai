@@ -95,6 +95,8 @@ export interface StoryDialogue {
   role: string;
   accentColor: string;
   line: string;
+  /** 依天氣替換的台詞；沒有對應天氣時退回 line */
+  weatherLines?: Partial<Record<WeatherState, string>>;
 }
 
 export interface StoryState {

@@ -12,7 +12,26 @@ interface TitleScreenProps {
 
 const CHANGELOG_ENTRIES = [
   {
-    version: 'v3.5 最新更新',
+    version: 'v3.7 最新更新',
+    date: '出生點淺灘涉水',
+    items: [
+      '出生點西側的港口淺灘可以涉水前進（速度減慢），深水區仍然不能進入',
+    ],
+  },
+  {
+    version: 'v3.6',
+    date: '天氣・日夜循環・HUD 重做',
+    items: [
+      '連續日夜循環：真實 1 分鐘等於遊戲 1 小時，太陽、霧、海色與街燈會隨時間平滑變化；T 鍵可直接跳到預設時段',
+      '動態天氣：晴朗、多雲、陣雨、暴雨雷電輪替切換，陣雨與暴雨會下雨（室內不下），暴雨偶爾閃電',
+      '手機與平板 HUD 重做：右上功能收進「選單」，上下車、氮氣、拍照、通緝與導航距離只在用得到時出現，小地圖與操作鍵縮小',
+      '劇情台詞會依天氣改變（第 1、2、5、8 章），例如暴雨中的風車海堤會提醒不要逞強',
+      '大地圖與桌機時段按鈕會顯示遊戲時間與天氣；新增「布袋戲偶急送登台」支線任務',
+      '效能：FPS 偏低時先降低渲染解析度，仍不足才縮短遠景；畫面節奏限制在 60FPS（硬體性能不足時仍會降低）',
+    ],
+  },
+  {
+    version: 'v3.5',
     date: '多人連線 · 100% 60FPS · GTA6 機制',
     items: [
       '真實線上多人連線 (/mp)：支援同房跨裝置飆車、3D 玩家頭頂名牌與車輛同步、雷達即時定位與隊友聊天',
@@ -59,6 +78,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between bg-gradient-to-r from-[#060911]/92 via-[#060911]/60 to-[#060911]/25 p-5 sm:p-8 md:p-12 overflow-y-auto">
+      <div aria-hidden="true" className="budai-title-glow" />
       {/* Top Location Line (Zero-pill clean typography) */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="text-xs sm:text-sm font-medium tracking-wider text-amber-400">

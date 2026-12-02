@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { HudSnapshot, MobileInputState, WeatherState } from '../types/game';
 import { RadarMinimap } from './RadarMinimap';
+import { useWeatherDialogueLine } from '../hooks/useWeatherDialogueLine';
 
 interface MobileHudProps {
   hud: HudSnapshot;
@@ -83,6 +84,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const activePointerId = useRef<number | null>(null);
   const isTablet = hud.platform === 'tablet';
+  const storyLine = useWeatherDialogueLine(hud.story.activeDialogue, hud.weather);
 
   // ---- 情境判斷：只有用得到時才顯示的控制項 ----
   const showVehicleButton = hud.inVehicle || !!hud.nearVehiclePrompt;
@@ -300,7 +302,7 @@ export const MobileHud: React.FC<MobileHudProps> = ({
               <Radio className="w-3 h-3" style={{ color: hud.story.activeDialogue.accentColor }} />
               <span style={{ color: hud.story.activeDialogue.accentColor }}>{hud.story.activeDialogue.speaker}</span>
             </div>
-            <div className="text-[11px] text-slate-100 mt-0.5">「{hud.story.activeDialogue.line}」</div>
+            <div className="text-[11px] text-slate-100 mt-0.5">「{storyLine}」</div>
           </div>
         )}
         {hud.nearActionPrompt && (
