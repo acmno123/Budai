@@ -1,0 +1,8 @@
+{
+  "name": "布袋風雲：鹽海大盜 | Budai Coast",
+  "description": "以嘉義縣布袋鎮為背景的開放世界 3D GTA 風格冒險駕駛遊戲，具備高畫質光影與電腦版／手機版專屬操作與畫質架構。",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
